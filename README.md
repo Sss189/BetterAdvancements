@@ -1,35 +1,25 @@
-# Better Advancements - Blessed Edition
+# bestAdvancements
 
-![](title.png)
+## 中文
 
-----
+本模组重新设计了 Minecraft 1.12.2 的进度界面，可直接显示未完成进度的详细条件与所需子项目，让玩家和整合包作者更容易理解进度要求。它支持界面缩放、进度标签分页、完成状态分类、颜色与连接线配置，并加入了可在世界中展示进度的展示框。
 
-Fork of [BetterAdvancements](https://github.com/way2muchnoise/BetterAdvancements) mainly for Fork of Better Advancements, displaying all subitems of advancement in a more player- and packdev- friendly way.
+本模组 Fork 自 [BetterAdvancements](https://github.com/way2muchnoise/BetterAdvancements)。
 
-Texture/resource pack makers may still refer to the [original wiki page](https://github.com/way2muchnoise/BetterAdvancements/wiki/Creating-texture-sheets-for-Better-Advancements) for info on how to make textures for Better Advancements compared to vanilla.
+使用方法：使用 Java 21 将项目作为 Gradle 工程导入 IntelliJ IDEA，然后运行 `build` 任务；也可以在项目目录执行 `.\gradlew.bat build`，生成的 JAR 位于 `build/libs`。
 
-## Credits
+## English
 
-**Highly appreciation to the original mod author [way2muchnoise](https://github.com/way2muchnoise/)**.
+This mod redesigns the Minecraft 1.12.2 advancement interface and displays detailed criteria and required sub-items for incomplete advancements, making their requirements easier for players and modpack creators to understand. It supports UI scaling, paginated tabs, completed-state grouping, configurable colors and connection lines, and advancement frames that can display advancements in the world.
 
-This fork's license will be keep the same as its original repo.
+This mod is a fork of [BetterAdvancements](https://github.com/way2muchnoise/BetterAdvancements).
 
-The new kitty logo above is a creation of ChatGPT.
+Usage: import the project into IntelliJ IDEA as a Gradle project with Java 21, then run the `build` task; alternatively, execute `.\gradlew.bat build` in the project directory, and find the generated JAR in `build/libs`.
 
-## How to contribute
+## 依赖 / Dependencies
 
-This devenv runs on Java 21. It utilizes **Gradle 8.12** + **[RetroFuturaGradle](https://github.com/GTNewHorizons/RetroFuturaGradle) 1.4.1** + **Forge 14.23.5.2847**.
+- 无额外必需依赖 / No additional required dependencies
 
-### Instructions:
+## 可选兼容 / Optional Integrations
 
-1. Click `use this template` at the top.
-2. Clone the repository that you have created with this template to your local machine.
-3. Make sure IDEA is using Java 21 for Gradle before you sync the project. Verify this by going to IDEA's `Settings > Build, Execution, Deployment > Build Tools > Gradle > Gradle JVM`.
-4. Open the project folder in IDEA. When prompted, click "Load Gradle Project" as it detects the `build.gradle`, if you weren't prompted, right-click the project's `build.gradle` in IDEA, select `Link Gradle Project`, after completion, hit `Refresh All` in the gradle tab on the right.
-5. Run gradle tasks such as `runClient` and `runServer` in the IDEA gradle tab, or use the auto-imported run configurations like `1. Run Client`.
-
-### Notes:
-
-- Dependencies script in [gradle/scripts/dependencies.gradle](gradle/scripts/dependencies.gradle), explanations are commented in the file.
-- Publishing script in [gradle/scripts/publishing.gradle](gradle/scripts/publishing.gradle).
-- When writing Mixins on IntelliJ, it is advisable to use latest [MinecraftDev Fork for RetroFuturaGradle](https://github.com/eigenraven/MinecraftDev/releases).
+- The Last Smith

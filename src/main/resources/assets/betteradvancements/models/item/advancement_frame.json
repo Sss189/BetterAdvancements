@@ -1,0 +1,16 @@
+{
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "betteradvancements:items/advancement_frame"
+  },
+  "overrides": [
+    {
+      "predicate": { "betteradvancements:texture": 1 },
+      "model": "betteradvancements:item/advancement_frame_completed"
+    },
+    {
+      "predicate": { "betteradvancements:texture": 2 },
+      "model": "betteradvancements:item/advancement_frame_dynamic"
+    }
+  ]
+}

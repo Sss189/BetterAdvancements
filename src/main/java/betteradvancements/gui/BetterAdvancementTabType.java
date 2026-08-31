@@ -1,61 +1,19 @@
 package betteradvancements.gui;
 
-import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.advancements.AdvancementTabType;
 import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.item.ItemStack;
 
 public class BetterAdvancementTabType {
-    public static final BetterAdvancementTabType ABOVE = new BetterAdvancementTabType(0, 0, 28, 32, AdvancementTabType.ABOVE);
-    public static final BetterAdvancementTabType BELOW = new BetterAdvancementTabType(84, 0, 28, 32, AdvancementTabType.BELOW);
-    public static final BetterAdvancementTabType LEFT = new BetterAdvancementTabType(0, 64, 32, 28, AdvancementTabType.LEFT);
-    public static final BetterAdvancementTabType RIGHT = new BetterAdvancementTabType(96, 64, 32, 28, AdvancementTabType.RIGHT);
+    public static final int WIDTH = 28;
+    public static final int HEIGHT = 32;
+    public static final BetterAdvancementTabType ABOVE = new BetterAdvancementTabType(AdvancementTabType.ABOVE);
+    public static final BetterAdvancementTabType BELOW = new BetterAdvancementTabType(AdvancementTabType.BELOW);
 
-    public static BetterAdvancementTabType getTabType(int width, int height, int index) {
-        int horizontal = width / 32;
-        int vertical = height / 32;
-
-        if (index < horizontal) {
-            return ABOVE;
-        } else if (index < 2 * horizontal) {
-            return BELOW;
-        } else if (index < 2 * horizontal + vertical) {
-            return RIGHT;
-        } else if (index < 2 * horizontal + 2 * vertical) {
-            return LEFT;
-        } else {
-            return null;
-        }
-    }
-
-    private final int textureX;
-    private final int textureY;
-    private final int width;
-    private final int height;
     private final AdvancementTabType tabType;
 
-    private BetterAdvancementTabType(int textureX, int textureY, int width, int height, AdvancementTabType tabType) {
-        this.textureX = textureX;
-        this.textureY = textureY;
-        this.width = width;
-        this.height = height;
+    private BetterAdvancementTabType(AdvancementTabType tabType) {
         this.tabType = tabType;
-    }
-
-    public void draw(Gui gui, int x, int y, int width, int height, boolean selected, int index) {
-        int i = this.textureX;
-        index %= getMax(width, height);
-
-        if (index > 0) {
-            i += this.width;
-        }
-
-        if (x + this.width == width) {
-            i += this.width;
-        }
-
-        int j = selected ? this.textureY + this.height : this.textureY;
-        gui.drawTexturedModalRect(x + this.getX(index, width, height), y + this.getY(index, width, height), i, j, this.width, this.height);
     }
 
     public void drawIcon(int left, int top, int width, int height, int index, RenderItem renderItem, ItemStack stack) {
@@ -72,13 +30,6 @@ public class BetterAdvancementTabType {
                 i += 6;
                 j += 6;
                 break;
-            case LEFT:
-                i += 10;
-                j += 5;
-                break;
-            case RIGHT:
-                i += 6;
-                j += 5;
         }
 
         renderItem.renderItemAndEffectIntoGUI(null, stack, i, j);
@@ -89,13 +40,9 @@ public class BetterAdvancementTabType {
         switch (tabType)
         {
             case ABOVE:
-                return (this.width + 4) * index;
+                return (WIDTH + 3) * index;
             case BELOW:
-                return (this.width + 4) * index;
-            case LEFT:
-                return -this.width + 4;
-            case RIGHT:
-                return width - 4;
+                return (WIDTH + 3) * index;
             default:
                 throw new UnsupportedOperationException("Don't know what this tab type is!" + this);
         }
@@ -106,13 +53,9 @@ public class BetterAdvancementTabType {
         switch (tabType)
         {
             case ABOVE:
-                return -this.height + 4;
+                return -HEIGHT + 4;
             case BELOW:
                 return height - 4;
-            case LEFT:
-                return this.height * index;
-            case RIGHT:
-                return this.height * index;
             default:
                 throw new UnsupportedOperationException("Don't know what this tab type is!" + this);
         }
@@ -121,17 +64,14 @@ public class BetterAdvancementTabType {
     public boolean isMouseOver(int left, int top, int width, int height, int index, int mouseX, int mouseY) {
         int i = left + this.getX(index, width, height);
         int j = top + this.getY(index, width, height);
-        return mouseX > i && mouseX < i + this.width && mouseY > j && mouseY < j + this.height;
+        return mouseX > i && mouseX < i + WIDTH && mouseY > j && mouseY < j + HEIGHT;
     }
 
     private int getMax(int width, int height) {
         switch (tabType) {
-            case LEFT:
-            case RIGHT:
-                return height / 32;
             case ABOVE:
             case BELOW:
-                return width / 32;
+                return Math.max(1, (width - WIDTH) / 31 + 1);
             default:
                 return tabType.getMax();
         }

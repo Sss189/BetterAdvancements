@@ -30,6 +30,9 @@ dependencies {
     runtimeOnly rfg.deobf('curse.maven:mysterious-mountain-lib-368098:3254750')
     runtimeOnly rfg.deobf("curse.maven:sjap-310187:6461671")
 
-    runtimeOnly rfg.deobf(files("E:\\JavaProject\\TheBlessedSmith\\build\\libs\\TLS-2.3.0-1.12.2.jar"))
+    def localTheLastSmith = file("E:\\JavaProject\\TheBlessedSmith\\build\\libs\\TLS-2.3.0-1.12.2.jar")
+    if (localTheLastSmith.exists()) {
+        runtimeOnly rfg.deobf(files(localTheLastSmith))
+    }
     // runtimeOnly rfg.deobf("curse.maven:the-last-smith-306385:6512847")
 }

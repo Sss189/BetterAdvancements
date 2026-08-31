@@ -1,19 +1,23 @@
 package betteradvancements.gui;
 
 import betteradvancements.api.event.AdvancementMovedEvent;
+import betteradvancements.config.SidebarAdvancementConfig;
 import betteradvancements.reference.Resources;
 import betteradvancements.util.RenderUtil;
 import com.google.common.collect.Maps;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.multiplayer.ClientAdvancementManager;
 import net.minecraft.client.network.NetHandlerPlayClient;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.network.play.client.CPacketSeenAdvancements;
+import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.client.config.GuiUtils;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.lwjgl.input.Mouse;
@@ -21,12 +25,21 @@ import org.lwjgl.input.Mouse;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 @SideOnly(Side.CLIENT)
 public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdvancementManager.IListener {
     private static final int WIDTH = 252, HEIGHT = 140, CORNER_SIZE = 30;
-    private static final int SIDE = 30, TOP = 40, BOTTOM = 30, PADDING = 9;
+    private static final int MIN_WIDTH = 96, MIN_HEIGHT = 80;
+    private static final int SIDE = 42, PADDING = 9;
+    private static final int HORIZONTAL_MARGIN = 30, TOP_MARGIN = 40, BOTTOM_MARGIN = 30;
+    private static final int TOP_PAGE_ARROW_Y = -18, BOTTOM_PAGE_ARROW_Y = 6;
+    private static final int SHORTCUT_TOP_OFFSET = 7, SHORTCUT_STRIDE = 21, SHORTCUT_HEIGHT = 20;
+    private static final int SHORTCUT_BADGE_HEIGHT = 16;
+    private static final int MAX_ADVANCEMENT_GUI_SCALE = 4;
     private static final float MIN_ZOOM = 1, MAX_ZOOM = 2, ZOOM_STEP = 0.2F;
     private final ClientAdvancementManager clientAdvancementManager;
     private final Map<Advancement, GuiBetterAdvancementTab> tabs = Maps.newLinkedHashMap();
@@ -34,14 +47,49 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
     private int scrollMouseX, scrollMouseY;
     private float zoom = MIN_ZOOM;
     private boolean isScrolling;
-    protected int internalWidth, internalHeight;
     public static int uiScaling;
     public static boolean DEBUG = false;
     public static boolean orderTabsAlphabetically = false;
     private GuiBetterAdvancement advConnectedToMouse = null;
+    private int incompletePage, completePage;
+    private final ResourceLocation initialTarget;
+    private int windowWidth = WIDTH;
+    private int windowHeight = HEIGHT;
+    private int windowLeft;
+    private int windowTop;
+    /**
+     * Retained with their original names and meaning for mods which mix into Better Advancements.
+     * CTA 1.2.2 shadows/accesses these fields and derives the content viewport by subtracting
+     * the original 60 horizontal and 70 vertical border pixels.
+     */
+    protected int internalWidth;
+    protected int internalHeight;
+    private float screenRenderScale = 1.0F;
+    private int logicalWidth;
+    private int logicalHeight;
 
     public GuiScreenBetterAdvancements(ClientAdvancementManager clientAdvancementManager) {
+        this(clientAdvancementManager, null);
+    }
+
+    public GuiScreenBetterAdvancements(ClientAdvancementManager clientAdvancementManager, @Nullable ResourceLocation initialTarget) {
         this.clientAdvancementManager = clientAdvancementManager;
+        this.initialTarget = initialTarget;
+    }
+
+    int getWindowWidth() {
+        return this.windowWidth;
+    }
+
+    int getWindowHeight() {
+        return this.windowHeight;
+    }
+
+    /** Fit a whole row of 28px tabs separated by 3px, with both end tabs flush. */
+    private int fitWindowWidth(int availableWidth) {
+        if (availableWidth < MIN_WIDTH) return MIN_WIDTH;
+        int slots = Math.max(1, (availableWidth + 3) / 31);
+        return Math.max(MIN_WIDTH, slots * 31 - 3);
     }
 
     /**
@@ -49,18 +97,53 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
      * window resizes, the buttonList is cleared beforehand.
      */
     public void initGui() {
-        this.internalHeight = this.height * uiScaling / 100;
-        this.internalWidth = this.width * uiScaling / 100;
+        long initStarted = System.nanoTime();
+        int minecraftScale = new ScaledResolution(this.mc).getScaleFactor();
+        int advancementScale = Math.min(minecraftScale, MAX_ADVANCEMENT_GUI_SCALE);
+        this.screenRenderScale = advancementScale / (float) minecraftScale;
+        this.logicalWidth = (int) Math.ceil(this.width / this.screenRenderScale);
+        this.logicalHeight = (int) Math.ceil(this.height / this.screenRenderScale);
 
+        int internalWidth = this.logicalWidth * uiScaling / 100;
+        int internalHeight = this.logicalHeight * uiScaling / 100;
+        int responsiveWidth = internalWidth - 2 * HORIZONTAL_MARGIN;
+        int responsiveHeight = internalHeight - TOP_MARGIN - BOTTOM_MARGIN;
+        this.windowWidth = fitWindowWidth(responsiveWidth);
+        this.windowHeight = Math.max(MIN_HEIGHT, responsiveHeight);
+        this.windowLeft = (this.logicalWidth - this.windowWidth) / 2;
+        this.windowTop = responsiveHeight >= MIN_HEIGHT
+            ? TOP_MARGIN + (this.logicalHeight - internalHeight) / 2
+            : (this.logicalHeight - this.windowHeight) / 2;
+        // Preserve the original Better Advancements binary contract used by CTA's mixins.
+        this.internalWidth = this.windowWidth + 2 * 30;
+        this.internalHeight = this.windowHeight + 40 + 30;
         this.tabs.clear();
         this.selectedTab = null;
         this.clientAdvancementManager.setListener(this);
+        SidebarAdvancementConfig.synchronize(this.tabs.values());
+
+        if (this.initialTarget != null) {
+            Advancement target = this.clientAdvancementManager.getAdvancementList().getAdvancement(this.initialTarget);
+            GuiBetterAdvancement targetGui = target == null ? null : getAdvancementGui(target);
+            GuiBetterAdvancementTab targetTab = target == null ? null : getTab(target);
+            if (targetGui != null && targetTab != null) {
+                this.clientAdvancementManager.setSelectedTab(targetTab.getAdvancement(), true);
+                targetTab.centerOn(targetGui, this.windowWidth - 2 * PADDING, this.windowHeight - 3 * PADDING);
+            }
+        }
 
         if (this.selectedTab == null && !this.tabs.isEmpty()) {
-            this.clientAdvancementManager.setSelectedTab(this.tabs.values().iterator().next().getAdvancement(), true);
+            this.selectedTab = this.tabs.values().iterator().next();
+            this.clientAdvancementManager.setSelectedTab(this.selectedTab.getAdvancement(), true);
         } else {
             this.clientAdvancementManager.setSelectedTab(this.selectedTab == null ? null : this.selectedTab.getAdvancement(), true);
         }
+
+        int advancementCount = 0;
+        for (GuiBetterAdvancementTab tab : this.tabs.values()) advancementCount += tab.getTotalCount();
+        betteradvancements.BetterAdvancements.LOGGER.info(
+            "Advancement GUI initialized with {} tabs and {} displayed advancements in {} ms",
+            this.tabs.size(), advancementCount, (System.nanoTime() - initStarted) / 1_000_000L);
     }
 
     /**
@@ -79,11 +162,25 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
      * Called when the mouse is clicked. Args : mouseX, mouseY, clickedButton
      */
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
+        mouseX = toLogicalCoordinate(mouseX);
+        mouseY = toLogicalCoordinate(mouseY);
+
         if (mouseButton == 0) {
-            int left = SIDE + (width - internalWidth) / 2;
-            int top = TOP + (height - internalHeight) / 2;
+            int left = this.windowLeft;
+            int top = this.windowTop;
+            int right = left + this.windowWidth;
+            int bottom = top + this.windowHeight;
+            layoutTabs(right - left);
+
+            if (handlePageArrowClick(mouseX, mouseY, left, top, right, bottom)) return;
+
+            GuiBetterAdvancement shortcut = findShortcut(mouseX, mouseY, left, top, right, bottom);
+            if (shortcut != null && this.selectedTab != null) {
+                this.selectedTab.centerOn(shortcut, right - left - 2 * PADDING, bottom - top - 3 * PADDING);
+                return;
+            }
             for (GuiBetterAdvancementTab guiBetterAdvancementTab : this.tabs.values()) {
-                if (guiBetterAdvancementTab.isMouseOver(left, top, internalWidth - 2*SIDE, internalHeight - top - BOTTOM, mouseX, mouseY)) {
+                if (guiBetterAdvancementTab.isMouseOver(left, top, this.windowWidth, this.windowHeight, mouseX, mouseY)) {
                     this.clientAdvancementManager.setSelectedTab(guiBetterAdvancementTab.getAdvancement(), true);
                     break;
                 }
@@ -121,12 +218,33 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
      * Draws the screen and all the components in it.
      */
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-        int left = SIDE + (width - internalWidth) / 2;
-        int top = TOP + (height - internalHeight) / 2;
+        this.drawDefaultBackground();
+        int logicalMouseX = toLogicalCoordinate(mouseX);
+        int logicalMouseY = toLogicalCoordinate(mouseY);
+
+        GlStateManager.pushMatrix();
+        try {
+            GlStateManager.scale(this.screenRenderScale, this.screenRenderScale, 1.0F);
+            drawScaledScreen(logicalMouseX, logicalMouseY, partialTicks);
+        } finally {
+            GlStateManager.popMatrix();
+        }
+    }
+
+    private int toLogicalCoordinate(int coordinate) {
+        return (int) Math.floor(coordinate / this.screenRenderScale);
+    }
+
+    private void drawScaledScreen(int mouseX, int mouseY, float partialTicks) {
+        int left = this.windowLeft;
+        int top = this.windowTop;
+        int right = left + this.windowWidth;
+        int bottom = top + this.windowHeight;
 
         if (Mouse.isButtonDown(0) && !this.isScrolling) {
             if (this.advConnectedToMouse == null) {
-                boolean inGui = mouseX < left + internalWidth - 2*SIDE - PADDING && mouseX > left + PADDING && mouseY < top + internalHeight - TOP + 1 && mouseY > top + 2*PADDING;
+                boolean inGui = mouseX < right - PADDING && mouseX > left + PADDING
+                    && mouseY < bottom - PADDING && mouseY > top + 2 * PADDING;
                 if (this.selectedTab != null && inGui) {
                     for (GuiBetterAdvancement guiBetterAdvancement : this.selectedTab.guis.values()) {
                         if (guiBetterAdvancement.isMouseOver(this.selectedTab.scrollX, this.selectedTab.scrollY, mouseX - left - PADDING, mouseY - top - 2*PADDING)) {
@@ -162,7 +280,8 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
                 if (!this.isScrolling) {
                     this.isScrolling = true;
                 } else if (this.selectedTab != null) {
-                    this.selectedTab.scroll(mouseX - this.scrollMouseX, mouseY - this.scrollMouseY, internalWidth - 2*SIDE - 3*PADDING, internalHeight - TOP - BOTTOM - 3*PADDING);
+                    this.selectedTab.scroll(mouseX - this.scrollMouseX, mouseY - this.scrollMouseY,
+                        this.windowWidth - 3 * PADDING, this.windowHeight - 3 * PADDING);
                 }
             }
             this.scrollMouseX = mouseX;
@@ -171,10 +290,7 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
             this.isScrolling = false;
         }
 
-        int right = internalWidth - SIDE + (width - internalWidth) / 2;
-        int bottom = internalHeight - SIDE + (height - internalHeight) / 2;
-
-        this.drawDefaultBackground();
+        this.drawShortcutBadges(left, top, right, bottom);
         this.renderInside(mouseX, mouseY, left, top, right, bottom);
         this.renderWindow(left, top, right, bottom);
         //Don't draw tool tips if dragging an advancement
@@ -305,7 +421,9 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
             }
         }
 
-        if (GuiScreenBetterAdvancements.DEBUG && this.selectedTab != null && mouseX < internalWidth - SIDE - PADDING && mouseX > SIDE + PADDING && mouseY < internalHeight - top + 1 && mouseY > top + PADDING * 2) {
+        if (GuiScreenBetterAdvancements.DEBUG && this.selectedTab != null
+            && mouseX < right - PADDING && mouseX > left + PADDING
+            && mouseY < bottom - PADDING && mouseY > top + PADDING * 2) {
             //If dragging an advancement, draw coordinates of advancement being moved instead of mouse coordinates
             if (this.advConnectedToMouse != null) {
                 //-3 and -1 are needed to have the coordinates be rendered where the advancement starts being rendered, rather than its real position.
@@ -357,11 +475,12 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableBlend();
         RenderHelper.disableStandardItemLighting();
-        this.mc.getTextureManager().bindTexture(Resources.Gui.WINDOW);
+        this.mc.getTextureManager().bindTexture(this.selectedTab != null && this.selectedTab.isComplete()
+            ? Resources.Gui.WINDOW_COMPLETED : Resources.Gui.WINDOW);
         // Top left corner
         this.drawTexturedModalRect(left, top, 0, 0, CORNER_SIZE, CORNER_SIZE);
         // Top side
-        RenderUtil.renderRepeating(this, left + CORNER_SIZE, top, internalWidth - CORNER_SIZE - 2*SIDE - CORNER_SIZE, CORNER_SIZE, CORNER_SIZE, 0, WIDTH - CORNER_SIZE - CORNER_SIZE, CORNER_SIZE);
+        RenderUtil.renderRepeating(this, left + CORNER_SIZE, top, right - left - 2 * CORNER_SIZE, CORNER_SIZE, CORNER_SIZE, 0, WIDTH - 2 * CORNER_SIZE, CORNER_SIZE);
         // Top right corner
         this.drawTexturedModalRect(right - CORNER_SIZE, top, WIDTH - CORNER_SIZE, 0, CORNER_SIZE, CORNER_SIZE);
         // Left side
@@ -371,16 +490,15 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
         // Bottom left corner
         this.drawTexturedModalRect(left, bottom - CORNER_SIZE, 0, HEIGHT - CORNER_SIZE, CORNER_SIZE, CORNER_SIZE);
         // Bottom side
-        RenderUtil.renderRepeating(this, left + CORNER_SIZE, bottom - CORNER_SIZE, internalWidth - CORNER_SIZE - 2*SIDE - CORNER_SIZE, CORNER_SIZE, CORNER_SIZE, HEIGHT - CORNER_SIZE, WIDTH - CORNER_SIZE - CORNER_SIZE, CORNER_SIZE);
+        RenderUtil.renderRepeating(this, left + CORNER_SIZE, bottom - CORNER_SIZE, right - left - 2 * CORNER_SIZE, CORNER_SIZE, CORNER_SIZE, HEIGHT - CORNER_SIZE, WIDTH - 2 * CORNER_SIZE, CORNER_SIZE);
         // Bottom right corner
         this.drawTexturedModalRect(right - CORNER_SIZE, bottom - CORNER_SIZE, WIDTH - CORNER_SIZE, HEIGHT - CORNER_SIZE, CORNER_SIZE, CORNER_SIZE);
 
 
         if (this.tabs.size() > 1) {
-            this.mc.getTextureManager().bindTexture(Resources.Gui.TABS);
-
             int width = right - left;
             int height = bottom - top;
+            layoutTabs(width);
 
             for (GuiBetterAdvancementTab tab : this.tabs.values()) {
                 tab.drawTab(left, top, width, height, tab == this.selectedTab);
@@ -389,19 +507,29 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
             GlStateManager.enableRescaleNormal();
             GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
             RenderHelper.enableGUIStandardItemLighting();
+            GlStateManager.enableDepth();
 
             for (GuiBetterAdvancementTab tab : this.tabs.values()) {
                 tab.drawIcon(left, top, width, height, this.itemRender);
             }
+            GlStateManager.disableDepth();
+            RenderHelper.disableStandardItemLighting();
+
+            drawPageArrows(left, top, right, bottom);
 
             GlStateManager.disableBlend();
         }
 
-        String windowTitle = I18n.format("gui.advancements");
+        String windowTitle = selectedTab == null ? I18n.format("gui.advancements") : selectedTab.getTitle();
+        int titleWidth = right - left - 16;
         if (selectedTab != null) {
-            windowTitle += " - " + selectedTab.getTitle();
+            String count = selectedTab.getCompletedCount() + "/" + selectedTab.getTotalCount();
+            titleWidth -= this.fontRenderer.getStringWidth(count) + 6;
+            this.fontRenderer.drawString(count, right - 8 - this.fontRenderer.getStringWidth(count), top + 6, 4210752);
+            drawShortcuts(left, top, right, bottom);
         }
-        this.fontRenderer.drawString(windowTitle, left + 8, top + 6, 4210752);
+        this.fontRenderer.drawString(this.fontRenderer.trimStringToWidth(windowTitle, Math.max(0, titleWidth)),
+            left + 8, top + 6, 4210752);
     }
 
     private void renderToolTips(int mouseX, int mouseY, int left, int top, int right, int bottom) {
@@ -422,14 +550,26 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
         if (this.tabs.size() > 1) {
             for (GuiBetterAdvancementTab tab : this.tabs.values()) {
                 if (tab.isMouseOver(left, top, width, height, mouseX, mouseY)) {
-                    this.drawHoveringText(tab.getTitle(), mouseX, mouseY);
+                    drawLogicalHoveringText(Arrays.asList(tab.getTitle()), mouseX, mouseY);
                 }
             }
         }
+
+        GuiBetterAdvancement shortcut = findShortcut(mouseX, mouseY, left, top, right, bottom);
+        if (shortcut != null) {
+            drawLogicalHoveringText(Arrays.asList("§b" + shortcut.getTitle(), shortcut.getDescriptionText(),
+                "§o" + I18n.format("betteradvancements.click_to_locate")), mouseX, mouseY);
+        }
+    }
+
+    private void drawLogicalHoveringText(List<String> lines, int mouseX, int mouseY) {
+        GuiUtils.drawHoveringText(lines, mouseX, mouseY,
+            this.logicalWidth, this.logicalHeight, -1, this.fontRenderer);
     }
 
     public void rootAdvancementAdded(@Nonnull Advancement advancement) {
-        GuiBetterAdvancementTab guiBetterAdvancementTab = GuiBetterAdvancementTab.create(this.mc, this, this.tabs.size(), advancement, internalWidth - 2*SIDE, internalHeight - TOP - SIDE);
+        GuiBetterAdvancementTab guiBetterAdvancementTab = GuiBetterAdvancementTab.create(
+            this.mc, this, this.tabs.size(), advancement, this.windowWidth, this.windowHeight);
 
         if (guiBetterAdvancementTab != null) {
             this.tabs.put(advancement, guiBetterAdvancementTab);
@@ -480,5 +620,211 @@ public class GuiScreenBetterAdvancements extends GuiScreen implements ClientAdva
         }
 
         return this.tabs.get(advancement);
+    }
+
+    private void layoutTabs(int width) {
+        List<GuiBetterAdvancementTab> incomplete = new ArrayList<>();
+        List<GuiBetterAdvancementTab> complete = new ArrayList<>();
+        for (GuiBetterAdvancementTab tab : this.tabs.values()) {
+            (tab.isComplete() ? complete : incomplete).add(tab);
+            tab.setTabLayout(BetterAdvancementTabType.ABOVE, 0, false, false, false);
+        }
+        int perPage = tabsPerPage(width);
+        incompletePage = Math.min(incompletePage, Math.max(0, (incomplete.size() - 1) / perPage));
+        completePage = Math.min(completePage, Math.max(0, (complete.size() - 1) / perPage));
+        layoutTabPage(incomplete, BetterAdvancementTabType.ABOVE, incompletePage, perPage);
+        layoutTabPage(complete, BetterAdvancementTabType.BELOW, completePage, perPage);
+    }
+
+    private void layoutTabPage(List<GuiBetterAdvancementTab> tabs, BetterAdvancementTabType type, int page, int perPage) {
+        int from = page * perPage;
+        int to = Math.min(tabs.size(), from + perPage);
+        for (int i = from; i < to; i++) {
+            int slot = i - from;
+            tabs.get(i).setTabLayout(type, slot, true, slot == 0, slot == perPage - 1);
+        }
+    }
+
+    private int pageCount(boolean completed, int width) {
+        int count = 0;
+        for (GuiBetterAdvancementTab tab : this.tabs.values()) if (tab.isComplete() == completed) count++;
+        int perPage = tabsPerPage(width);
+        return Math.max(1, (count + perPage - 1) / perPage);
+    }
+
+    private int tabsPerPage(int width) {
+        return Math.max(1, (width - BetterAdvancementTabType.WIDTH) / 31 + 1);
+    }
+
+    private void drawPageArrows(int left, int top, int right, int bottom) {
+        int width = right - left;
+        if (pageCount(false, width) > 1) {
+            drawSprite(Resources.Gui.BUTTON_L, left - 16, top + TOP_PAGE_ARROW_Y, 12, 12);
+            drawSprite(Resources.Gui.BUTTON_R, right + 4, top + TOP_PAGE_ARROW_Y, 12, 12);
+        }
+        if (pageCount(true, width) > 1) {
+            drawSprite(Resources.Gui.BUTTON_L_COMPLETED, left - 16, bottom + BOTTOM_PAGE_ARROW_Y, 12, 12);
+            drawSprite(Resources.Gui.BUTTON_R_COMPLETED, right + 4, bottom + BOTTOM_PAGE_ARROW_Y, 12, 12);
+        }
+    }
+
+    private boolean handlePageArrowClick(int mouseX, int mouseY, int left, int top, int right, int bottom) {
+        int width = right - left;
+        int incompletePages = pageCount(false, width);
+        int completePages = pageCount(true, width);
+        if (incompletePages > 1 && mouseY >= top + TOP_PAGE_ARROW_Y && mouseY < top + TOP_PAGE_ARROW_Y + 12) {
+            if (mouseX >= left - 16 && mouseX < left - 4) incompletePage = (incompletePage + incompletePages - 1) % incompletePages;
+            else if (mouseX >= right + 4 && mouseX < right + 16) incompletePage = (incompletePage + 1) % incompletePages;
+            else return false;
+            return true;
+        }
+        if (completePages > 1 && mouseY >= bottom + BOTTOM_PAGE_ARROW_Y && mouseY < bottom + BOTTOM_PAGE_ARROW_Y + 12) {
+            if (mouseX >= left - 16 && mouseX < left - 4) completePage = (completePage + completePages - 1) % completePages;
+            else if (mouseX >= right + 4 && mouseX < right + 16) completePage = (completePage + 1) % completePages;
+            else return false;
+            return true;
+        }
+        return false;
+    }
+
+    private int shortcutCapacity(int entryCount, int top, int bottom) {
+        int availableHeight = bottom - top - SHORTCUT_TOP_OFFSET;
+        int withoutBadge = availableHeight < SHORTCUT_HEIGHT ? 0
+            : 1 + (availableHeight - SHORTCUT_HEIGHT) / SHORTCUT_STRIDE;
+        if (entryCount <= withoutBadge) return entryCount;
+        int withBadge = (availableHeight - SHORTCUT_BADGE_HEIGHT) / SHORTCUT_STRIDE;
+        return Math.max(0, Math.min(entryCount, withBadge));
+    }
+
+    private void drawShortcuts(int left, int top, int right, int bottom) {
+        List<GuiBetterAdvancement> incomplete = selectedTab.getVisibleAdvancements(false);
+        List<GuiBetterAdvancement> complete = selectedTab.getVisibleAdvancements(true);
+        int incompleteCapacity = shortcutCapacity(incomplete.size(), top, bottom);
+        int completeCapacity = shortcutCapacity(complete.size(), top, bottom);
+        GlStateManager.enableAlpha();
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
+            GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+            GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        drawShortcutColumn(incomplete, false, leftShortcutX(left), top + SHORTCUT_TOP_OFFSET, incompleteCapacity);
+        drawShortcutColumn(complete, true, rightShortcutX(right), top + SHORTCUT_TOP_OFFSET, completeCapacity);
+        RenderHelper.disableStandardItemLighting();
+        GlStateManager.disableLighting();
+        GlStateManager.disableDepth();
+        GlStateManager.disableBlend();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    private void drawShortcutColumn(List<GuiBetterAdvancement> entries, boolean completed,
+                                    int x, int y, int capacity) {
+        int shown = Math.min(entries.size(), capacity);
+        for (int i = 0; i < shown; i++) {
+            int iconX = x + (completed ? 4 : 6);
+            int iconY = y + 6 + i * SHORTCUT_STRIDE;
+            GuiBetterAdvancement entry = entries.get(i);
+            drawSprite(Resources.Gui.side(completed, entry.getFrame()), x,
+                y + i * SHORTCUT_STRIDE, 18, SHORTCUT_HEIGHT);
+            GlStateManager.enableDepth();
+            RenderHelper.enableGUIStandardItemLighting();
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(iconX, iconY, 0.0F);
+            GlStateManager.scale(0.5F, 0.5F, 0.5F);
+            this.itemRender.renderItemAndEffectIntoGUI(null, entry.getIcon(), 0, 0);
+            GlStateManager.popMatrix();
+            RenderHelper.disableStandardItemLighting();
+            GlStateManager.disableLighting();
+            GlStateManager.disableDepth();
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** Draw overflow badges before the window, so their inner ends sit underneath its frame. */
+    private void drawShortcutBadges(int left, int top, int right, int bottom) {
+        if (this.selectedTab == null) return;
+        List<GuiBetterAdvancement> incomplete = this.selectedTab.getVisibleAdvancements(false);
+        List<GuiBetterAdvancement> complete = this.selectedTab.getVisibleAdvancements(true);
+        int incompleteCapacity = shortcutCapacity(incomplete.size(), top, bottom);
+        int completeCapacity = shortcutCapacity(complete.size(), top, bottom);
+        GlStateManager.enableAlpha();
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
+            GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+            GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        drawShortcutBadge(incomplete, false, left,
+            top + SHORTCUT_TOP_OFFSET, incompleteCapacity);
+        drawShortcutBadge(complete, true, right,
+            top + SHORTCUT_TOP_OFFSET, completeCapacity);
+        GlStateManager.disableBlend();
+    }
+
+    private void drawShortcutBadge(List<GuiBetterAdvancement> entries, boolean rightSide,
+                                   int windowEdge, int y, int capacity) {
+        int shown = Math.min(entries.size(), capacity);
+        int remaining = entries.size() - shown;
+        if (remaining <= 0) return;
+
+        String text = "+" + remaining;
+        int textWidth = this.fontRenderer.getStringWidth(text);
+        // Keep the plate tucked farther beneath the window.  Crop the texture itself
+        // instead of relying on the window's partly transparent border to hide it.
+        int desiredVisibleWidth = Math.min(SIDE, textWidth + 7);
+        int availableWidth = rightSide ? this.logicalWidth - windowEdge : windowEdge;
+        int visibleWidth = Math.max(0, Math.min(desiredVisibleWidth, availableWidth));
+        if (visibleWidth == 0) return;
+        int badgeY = y + shown * SHORTCUT_STRIDE;
+        int badgeX = rightSide ? windowEdge : windowEdge - visibleWidth;
+        int textureX = rightSide ? SIDE - visibleWidth : 0;
+        int spare = Math.max(0, visibleWidth - textWidth);
+        // Mirror the asymmetric pixel: one extra outer pixel on each side.
+        int textX = badgeX + (rightSide ? spare / 2 : (spare + 1) / 2);
+
+        drawSpritePart(Resources.Gui.SIDES, badgeX, badgeY, textureX, visibleWidth,
+            SHORTCUT_BADGE_HEIGHT, SIDE, SHORTCUT_BADGE_HEIGHT);
+        this.fontRenderer.drawString(text, Math.max(0, textX), badgeY + 4, 0xFFFFFF);
+    }
+
+    @Nullable
+    private GuiBetterAdvancement findShortcut(int mouseX, int mouseY, int left, int top, int right, int bottom) {
+        if (selectedTab == null) return null;
+        List<GuiBetterAdvancement> incomplete = selectedTab.getVisibleAdvancements(false);
+        List<GuiBetterAdvancement> complete = selectedTab.getVisibleAdvancements(true);
+        int incompleteCapacity = shortcutCapacity(incomplete.size(), top, bottom);
+        int completeCapacity = shortcutCapacity(complete.size(), top, bottom);
+        GuiBetterAdvancement found = findShortcutInColumn(incomplete, mouseX, mouseY,
+            leftShortcutX(left), top + SHORTCUT_TOP_OFFSET, incompleteCapacity);
+        return found != null ? found : findShortcutInColumn(complete, mouseX, mouseY,
+            rightShortcutX(right), top + SHORTCUT_TOP_OFFSET, completeCapacity);
+    }
+
+    @Nullable
+    private GuiBetterAdvancement findShortcutInColumn(List<GuiBetterAdvancement> entries, int mouseX, int mouseY,
+                                                       int x, int y, int capacity) {
+        int shown = Math.min(entries.size(), capacity);
+        if (mouseX < x || mouseX >= x + 18 || mouseY < y) return null;
+        int index = (mouseY - y) / SHORTCUT_STRIDE;
+        return index >= 0 && index < shown
+            && mouseY - y - index * SHORTCUT_STRIDE < SHORTCUT_HEIGHT ? entries.get(index) : null;
+    }
+
+    private int leftShortcutX(int left) {
+        return Math.max(0, left - 18);
+    }
+
+    private int rightShortcutX(int right) {
+        return Math.min(this.logicalWidth - 18, right);
+    }
+
+    private void drawSprite(ResourceLocation texture, int x, int y, int width, int height) {
+        this.mc.getTextureManager().bindTexture(texture);
+        this.drawModalRectWithCustomSizedTexture(x, y, 0.0F, 0.0F, width, height, width, height);
+    }
+
+    private void drawSpritePart(ResourceLocation texture, int x, int y, int textureX,
+                                int width, int height, int textureWidth, int textureHeight) {
+        this.mc.getTextureManager().bindTexture(texture);
+        this.drawModalRectWithCustomSizedTexture(x, y, textureX, 0.0F,
+            width, height, textureWidth, textureHeight);
     }
 }

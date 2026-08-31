@@ -10,6 +10,7 @@ import com.google.common.collect.Lists;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.advancements.DisplayInfo;
+import net.minecraft.advancements.FrameType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
@@ -50,6 +51,8 @@ public class GuiBetterAdvancement extends Gui {
     private AdvancementProgress advancementProgress;
     protected int x, y;
     private final int screenScale;
+    private boolean hoverDirty = true;
+    private boolean lastCriteriaVisible;
 
     public GuiBetterAdvancement(GuiBetterAdvancementTab guiBetterAdvancementTab, Minecraft mc, Advancement advancement, DisplayInfo displayInfo) {
         this.guiBetterAdvancementTab = guiBetterAdvancementTab;
@@ -60,8 +63,13 @@ public class GuiBetterAdvancement extends Gui {
         this.title = mc.fontRenderer.trimStringToWidth(displayInfo.getTitle().getFormattedText(), 163);
         this.x = this.betterDisplayInfo.getPosX() != null ? this.betterDisplayInfo.getPosX() : MathHelper.floor(displayInfo.getX() * 32.0F);
         this.y = this.betterDisplayInfo.getPosY() != null ? this.betterDisplayInfo.getPosY() : MathHelper.floor(displayInfo.getY() * 27.0F);
-        this.refreshHover();
         this.screenScale = new ScaledResolution(mc).getScaleFactor();
+    }
+
+    private boolean criteriaVisible() {
+        return !CriterionGrid.requiresShift
+            || Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+            || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
     }
 
     private void refreshHover() {
@@ -74,7 +82,7 @@ public class GuiBetterAdvancement extends Gui {
         }
         int titleWidth = 29 + mc.fontRenderer.getStringWidth(this.title) + k;
         GuiScreenBetterAdvancements screen = guiBetterAdvancementTab.getScreen();
-        this.criterionGrid = CriterionGrid.findOptimalCriterionGrid(advancement, advancementProgress, screen.width / 2, mc.fontRenderer);
+        this.criterionGrid = CriterionGrid.findOptimalCriterionGrid(advancement, advancementProgress, screen.getWindowWidth() / 2, mc.fontRenderer);
         int maxWidth;
         
         if (!CriterionGrid.requiresShift || (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))) {
@@ -99,10 +107,10 @@ public class GuiBetterAdvancement extends Gui {
         } else {
             List<String> list = this.minecraft.fontRenderer.listFormattedStringToWidth(line, width);
             if (list.size() > 1) {
-                width = Math.max(width, guiBetterAdvancementTab.getScreen().internalWidth / 4);
+                width = Math.max(width, guiBetterAdvancementTab.getScreen().getWindowWidth() / 4);
                 list = this.minecraft.fontRenderer.listFormattedStringToWidth(line, width);
             }
-            while (list.size() > 5 && width < WIDGET_WIDTH * 1.5 && width < guiBetterAdvancementTab.getScreen().internalWidth / 2.5) {
+            while (list.size() > 5 && width < WIDGET_WIDTH * 1.5 && width < guiBetterAdvancementTab.getScreen().getWindowWidth() / 2.5) {
                 width += width / 4;
                 list = this.minecraft.fontRenderer.listFormattedStringToWidth(line, width);
             }
@@ -262,7 +270,8 @@ public class GuiBetterAdvancement extends Gui {
 
     public void getAdvancementProgress(AdvancementProgress advancementProgressIn) {
         this.advancementProgress = advancementProgressIn;
-        this.refreshHover();
+        this.hoverDirty = true;
+        this.guiBetterAdvancementTab.invalidateProgressCounts();
     }
 
     public void addGuiAdvancement(GuiBetterAdvancement guiBetterAdvancement) {
@@ -270,22 +279,30 @@ public class GuiBetterAdvancement extends Gui {
     }
 
     public void drawHover(int scrollX, int scrollY, float fade, int left, int top) {
-        this.refreshHover();
-        boolean drawLeft = left + scrollX + this.x + this.width + ADVANCEMENT_SIZE >= this.guiBetterAdvancementTab.getScreen().internalWidth;
+        boolean criteriaVisible = criteriaVisible();
+        if (this.hoverDirty || criteriaVisible != this.lastCriteriaVisible) {
+            this.refreshHover();
+            this.hoverDirty = false;
+            this.lastCriteriaVisible = criteriaVisible;
+        }
+        boolean drawLeft = left + scrollX + this.x + this.width + ADVANCEMENT_SIZE
+            >= left + this.guiBetterAdvancementTab.getScreen().getWindowWidth();
         String s = this.advancementProgress == null ? null : this.advancementProgress.getProgressText();
         int i = s == null ? 0 : this.minecraft.fontRenderer.getStringWidth(s);
         boolean drawTop;
         
         if (!CriterionGrid.requiresShift || (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))) {
-            if (this.criterionGrid.height < this.guiBetterAdvancementTab.getScreen().height) {
-                drawTop = top + scrollY + this.y + this.description.size() * this.minecraft.fontRenderer.FONT_HEIGHT + this.criterionGrid.height + 50 >= this.guiBetterAdvancementTab.getScreen().height;
+            if (this.criterionGrid.height < this.guiBetterAdvancementTab.getScreen().getWindowHeight()) {
+                drawTop = top + scrollY + this.y + this.description.size() * this.minecraft.fontRenderer.FONT_HEIGHT + this.criterionGrid.height + 50
+                    >= top + this.guiBetterAdvancementTab.getScreen().getWindowHeight();
             } else {
                 // Always draw on the bottom if the grid is larger than the screen
                 drawTop = false;
             }
         }
         else {
-            drawTop = top + scrollY + this.y + this.description.size() * this.minecraft.fontRenderer.FONT_HEIGHT + 50 >= this.guiBetterAdvancementTab.getScreen().height;
+            drawTop = top + scrollY + this.y + this.description.size() * this.minecraft.fontRenderer.FONT_HEIGHT + 50
+                >= top + this.guiBetterAdvancementTab.getScreen().getWindowHeight();
         }
 
         float percentageObtained = this.advancementProgress == null ? 0.0F : this.advancementProgress.getPercent();
@@ -454,5 +471,29 @@ public class GuiBetterAdvancement extends Gui {
     
     public Advancement getAdvancement() {
         return this.advancement;
+    }
+
+    public boolean isDone() {
+        return this.advancementProgress != null && this.advancementProgress.isDone();
+    }
+
+    public boolean isVisible() {
+        return !this.displayInfo.isHidden() || isDone();
+    }
+
+    public String getTitle() {
+        return this.title;
+    }
+
+    public String getDescriptionText() {
+        return this.displayInfo.getDescription().getFormattedText();
+    }
+
+    public net.minecraft.item.ItemStack getIcon() {
+        return this.displayInfo.getIcon();
+    }
+
+    public FrameType getFrame() {
+        return this.displayInfo.getFrame();
     }
 }

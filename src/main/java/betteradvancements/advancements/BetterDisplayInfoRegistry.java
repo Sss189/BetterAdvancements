@@ -19,19 +19,27 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class BetterDisplayInfoRegistry {
+    private static final Map<String, Map<ResourceLocation, BetterDisplayInfo>> CACHE = new HashMap<>();
     private Map<ResourceLocation, BetterDisplayInfo> registry;
 
     public BetterDisplayInfoRegistry(Advancement root) {
-        registry = new HashMap<>();
         WorldServer world = null;
         if (Minecraft.getMinecraft().isIntegratedServerRunning() && Minecraft.getMinecraft().getIntegratedServer().worlds.length > 0){
             world = (WorldServer) Minecraft.getMinecraft().getIntegratedServer().getEntityWorld();
         }
-        load(root.getId(), world);
+        String worldKey = world == null ? "" : world.getSaveHandler().getWorldDirectory().getAbsolutePath();
+        String cacheKey = root.getId().getNamespace() + "|" + worldKey;
+        registry = CACHE.get(cacheKey);
+        if (registry == null) {
+            registry = new HashMap<>();
+            load(root.getId(), world);
+            CACHE.put(cacheKey, registry);
+        }
     }
 
     public BetterDisplayInfo get(Advancement advancement) {
-        return registry.getOrDefault(advancement.getId(), new BetterDisplayInfo(advancement));
+        BetterDisplayInfo displayInfo = registry.get(advancement.getId());
+        return displayInfo == null ? new BetterDisplayInfo(advancement) : displayInfo;
     }
 
     private void load(ResourceLocation location, WorldServer world) {
